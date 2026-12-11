@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Очистка каталога · Codepad</title>
+<style>:root{color-scheme:light dark;font:16px/1.6 system-ui}body{max-width:38rem;margin:10vh auto;padding:1.5rem}h1{line-height:1.2}button,a{font:inherit}button{padding:.6rem 1rem;cursor:pointer}p{margin:1rem 0}a{color:LinkText}</style>
+<main><small>Codepad</small><h1>Очистка каталога</h1>
+<p>Удалить все задачи, тесты, черновики, избранное, попытки, результаты собеседований и AI-разборы в этом браузере? Восстановить их после очистки нельзя.</p>
+<p role="status" id="status"></p><button id="wipe" type="button" disabled>Удалить каталог и историю</button>
+<p><a href="./index.html">Вернуться в Codepad</a></p></main>
+<script>
+"use strict";
+const prefix = "codepad.local.v1.";
+const keys = store => Object.keys(store).filter(name => {
+  if (!name.startsWith(prefix)) return false;
+  const suffix = name.slice(prefix.length);
+  return ["last","active.v2","catalog.stars"].includes(suffix) ||
+    ["task.v2.","draft.","training.","cursor."].some(start => suffix.startsWith(start));
+});
+const status = document.querySelector("#status");
+const button = document.querySelector("#wipe");
+function clearHistory(name, store) {
+  return new Promise((resolve,reject) => {
+    const open = indexedDB.open(name);
+    let absent = false;
+    open.onupgradeneeded = () => { absent = true; open.transaction.abort(); };
+    open.onerror = () => absent ? resolve() : reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction(store,"readwrite");
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => { db.close(); reject(tx.error || Error("Не удалось очистить историю")); };
+        const records = tx.objectStore(store);
+        records.clear();
+        const count = records.count();
+        count.onsuccess = () => { if (count.result !== 0) tx.abort(); };
+      } catch (error) { db.close(); reject(error); }
+    };
+  });
+}
+if (window.self === window.top) {
+  status.textContent = "Задач в каталоге: " + keys(localStorage).filter(k => k.startsWith(prefix+"task.v2.")).length;
+  button.disabled = false;
+}
+button.addEventListener("click",async () => {
+  button.disabled = true;
+  status.textContent = "Очищаем каталог…";
+  try {
+    localStorage.setItem(prefix+"migrated.v2","1");
+    await Promise.all([clearHistory("codepad.training.v1","runs"),clearHistory("codepad.reviews.v1","reviews")]);
+    for (const storage of [localStorage,sessionStorage]) {
+      for (const key of keys(storage)) storage.removeItem(key);
+      if (keys(storage).length) throw Error("Не все записи удалось удалить.");
+    }
+    status.textContent = "Готово. Задач, черновиков, попыток и AI-разборов: 0.";
+  } catch(error) {
+    status.textContent = "Очистка не завершена. " + error.message;
+    button.disabled = false;
+  }
+});
+</script></html>
